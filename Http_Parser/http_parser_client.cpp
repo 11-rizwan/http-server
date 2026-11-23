@@ -1,15 +1,23 @@
-#include <http_parser_client.h>
+#include "http_parser_client.h"
 #include <iostream>
 #include <sstream>
 #include <algorithm>
 #include <cctype>
 
-size_t HextoDecimal(const std::string& hexstr){
-        size_t x;
-        std::stringstream ss;
-        ss << std::hex << hexstr;
-        ss >> x;
-        return x;
+size_t HextoDecimal(const std::string& hexstr)
+{
+    if (hexstr.empty())
+        throw std::runtime_error("Empty chunk size");
+
+    size_t x = 0;
+    std::stringstream ss(hexstr);
+
+    ss >> std::hex >> x;
+
+    if (ss.fail() || !ss.eof())
+        throw std::runtime_error("Invalid hexadecimal chunk size");
+
+    return x;
 }
 
 HttpRequest httpparserclient (const std::string &rawrequest){
@@ -34,14 +42,24 @@ HttpRequest httpparserclient (const std::string &rawrequest){
 
                 if(isFirstLine){
                         std::stringstream ss(line);
-                        ss >> response.version;
-                        ss >> response.statuscode;
+                        std::string firstToken;
+                        ss >> firstToken;
 
-                        std::getline(ss,response.statusMessage);
-                        if (!response.statusMessage.empty() && response.statusMessage[0]== ' ')
+                        if (firstToken.rfind("HTTP/", 0) == 0)
                         {
-                                response.statusMessage.erase(0 ,1);
+                                response.version = firstToken;
+                                if (!(ss >> response.statuscode))
+                                {
+                                        return response;
+                                }
+
+                                std::getline(ss, response.statusMessage);
+                                if (!response.statusMessage.empty() && response.statusMessage[0] == ' ')
+                                {
+                                        response.statusMessage.erase(0, 1);
+                                }
                         }
+
                         isFirstLine = false;
                 }
                 else{
@@ -50,7 +68,17 @@ HttpRequest httpparserclient (const std::string &rawrequest){
                         {
                                std::string key = line.substr(0,colon);
                                std::string value = line.substr(colon + 1);
-                               key.erase(key.find_last_not_of(" \t")); 
+
+                               size_t end = key.find_last_not_of(" \t");
+                               if (end == std::string::npos)
+                               {
+                                       key.clear();
+                               }
+                               else
+                               {
+                                       key.erase(end + 1);
+                               }
+
                                size_t firstnotspace = value.find_first_not_of(" \t");
                                if (firstnotspace != std::string::npos)
                                {
@@ -64,31 +92,79 @@ HttpRequest httpparserclient (const std::string &rawrequest){
                         }
                         
                 }
-        }
-        if (response.headers.count("transfer-encoding") && response.headers["transfer-encoding"] == "chunked")
-        {       
-                size_t bodypos=0;
-
-                while(bodypos < rawBody.size()){
-                        size_t nextcrlf = rawBody.find("\r\n",bodypos);
-                        if (nextcrlf == std::string::npos) break;
-                        
-                        std::string hexsize = rawBody.substr(bodypos, nextcrlf - bodypos);
-                        size_t chunksize = HextoDecimal(hexsize);
-
-                        if(chunksize == 0) break;
-
-                        bodypos = nextcrlf + 2;
-                        response.Body.append(rawBody.substr(bodypos,chunksize));
-                        bodypos += chunksize +2;
-                }
                 
         }
-        else if(response.headers.count("content-length")){
-                size_t expectedlength = std::stoull(response.headers["content-length"]);
-                response.Body = rawBody.substr(0,expectedlength);
+        if ((response.statuscode >= 100 && response.statuscode < 200) || response.statuscode == 204 || response.statuscode == 304) {
+                response.Body.clear();
         }
-        else{
+        else if (response.headers.count("transfer-encoding") && response.headers["transfer-encoding"] == "chunked")
+        {
+                size_t bodypos = 0;
+                while (true)
+                {
+                        size_t nextcrlf = rawBody.find("\r\n", bodypos);
+                        if (nextcrlf == std::string::npos)
+                        {
+                        
+                                throw std::runtime_error("Incomplete chunk size");
+                        }
+                        std::string hexsize = rawBody.substr(bodypos, nextcrlf - bodypos);
+                        size_t extension = hexsize.find(';');
+                        if (extension != std::string::npos)
+                        {
+                                hexsize = hexsize.substr(0, extension);
+                        }
+                        size_t chunksize = HextoDecimal(hexsize);
+                        // Move past the chunk-size line
+                        bodypos = nextcrlf + 2;
+                        // Last chunk
+                        if (chunksize == 0)
+                        {
+                                // No trailer headers
+                                if (rawBody.compare(bodypos, 2, "\r\n") == 0) break;
+                                // Trailer headers exist
+                                size_t trailerEnd = rawBody.find("\r\n\r\n", bodypos);
+                                 if (trailerEnd == std::string::npos)
+                                 {
+                                        throw std::runtime_error("Incomplete chunk trailers");
+                                        
+                                }
+                                break;
+                        }
+                        // Validate that the complete chunk data exist
+                        if (chunksize > rawBody.size() - bodypos)
+                        {
+                                throw std::runtime_error("Incomplete chunk data");
+                        }
+                        if (rawBody.size() - bodypos - chunksize < 2)
+                        {
+                                throw std::runtime_error("Missing chunk terminator");
+                        }
+                        // Validate CRLF after chunk data
+                        if (rawBody.compare(bodypos + chunksize, 2, "\r\n") != 0)
+                        {
+                                throw std::runtime_error("Invalid chunk terminator");
+                        }
+                        // Append exactly chunksize bytes
+                        response.Body.append(rawBody, bodypos, chunksize);
+
+                        // Move to the next chunk
+                        bodypos += chunksize + 2;
+                }
+        }
+        else if (response.headers.count("content-length"))
+        {
+        size_t expectedlength = std::stoull(response.headers["content-length"]);
+
+        if (rawBody.size() < expectedlength)
+        {
+                throw std::runtime_error("Incomplete response body");
+        }
+        response.Body = rawBody.substr(0, expectedlength);
+        }
+        else
+        {
+                // Connection-close body
                 response.Body = rawBody;
         }
 
