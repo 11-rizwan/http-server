@@ -3,8 +3,15 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <fstream>
 #include <sstream>
-
+std::string html(){
+    std::ifstream file("index.html");
+    std::stringstream buffer;
+    buffer<<file.rdbuf();
+    std::string html = buffer.str();
+    return html;
+}
 std::string read_request(SOCKET client_socket)
 {
     std::string request;
@@ -88,7 +95,7 @@ int main()
             std::string request = read_request(client_socket);
             std::cout << "Received request:\n" << request << std::endl;
 
-            std::string body = "<html><body><h1>Hello from the server</h1></body></html>";
+            std::string body = html();
             std::ostringstream response;
             response << "HTTP/1.1 200 OK\r\n"
                      << "Content-Type: text/html\r\n"

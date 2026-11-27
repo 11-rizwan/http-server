@@ -97,7 +97,7 @@ int main()
     std::cout << "HTTP status: " << http_response.version << " "
               << http_response.statuscode << " "
               << http_response.statusMessage << std::endl;
-    std::cout << "Body: " << http_response.Body << std::endl;
+    std::cout << "live in: " << http_response.Host << std::endl;
 
     closesocket(socket_handle);
     WSACleanup();
