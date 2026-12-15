@@ -88,4 +88,4 @@ Make sure the worker pool has at least as many threads as the number of connecti
 
 ## Test machine
 
-CPU: _fill in_ | RAM: _fill in_ | OS: Windows _fill in_ | Compiler: _fill in_
+CPU: Ryzen 5 8645HS | RAM: 16 | OS: Windows 11 | Compiler: g++
