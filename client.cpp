@@ -93,7 +93,7 @@ int main()
         return 1;
     }
 
-    HttpRequest http_response = httpparserclient(raw_response);
+    HttpRequest http_response = httpparserclient(raw_response,"GET");
     std::cout << "HTTP status: " << http_response.version << " "
               << http_response.statuscode << " "
               << http_response.statusMessage << std::endl;

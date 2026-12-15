@@ -2,3 +2,5 @@
 server.exe
 client.exe
 parser_test.obj
+server_release.exe
+parser_tests.exe

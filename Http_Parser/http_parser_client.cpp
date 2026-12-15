@@ -20,7 +20,7 @@ size_t HextoDecimal(const std::string& hexstr)
     return x;
 }
 
-HttpRequest httpparserclient (const std::string &rawrequest){
+HttpRequest httpparserclient (const std::string &rawrequest,const std::string &requestmethod){
         HttpRequest response;
         size_t headerend = rawrequest.find("\r\n\r\n");
         if (headerend == std::string::npos){
@@ -34,12 +34,22 @@ HttpRequest httpparserclient (const std::string &rawrequest){
         size_t lineEnd;
         bool isFirstLine = true;
 
-        while((lineEnd = headersection.find("\r\n",pos) ) != std::string::npos){
-                std::string line = headersection.substr(pos, lineEnd - pos);
-                pos = lineEnd + 2;
-                if (line.empty()) continue;
+        while (pos < headersection.size())
+        {
+                lineEnd = headersection.find("\r\n", pos);
 
+                 std::string line;
 
+                if (lineEnd == std::string::npos)
+                {
+                        line = headersection.substr(pos);
+                        pos = headersection.size();
+                }
+                else
+                {
+                        line = headersection.substr(pos, lineEnd - pos);
+                        pos = lineEnd + 2;
+                }
                 if(isFirstLine){
                         std::stringstream ss(line);
                         std::string firstToken;
@@ -94,7 +104,7 @@ HttpRequest httpparserclient (const std::string &rawrequest){
                 }
                 
         }
-        if ((response.statuscode >= 100 && response.statuscode < 200) || response.statuscode == 204 || response.statuscode == 304) {
+        if (requestmethod=="HEAD" || (response.statuscode >= 100 && response.statuscode < 200) || response.statuscode == 204 || response.statuscode == 304) {
                 response.Body.clear();
         }
         else if (response.headers.count("transfer-encoding") && response.headers["transfer-encoding"] == "chunked")

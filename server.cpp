@@ -5,42 +5,151 @@
 #include <string>
 #include <fstream>
 #include <sstream>
-std::string html(){
-    std::ifstream file("index.html");
-    std::stringstream buffer;
-    buffer<<file.rdbuf();
-    std::string html = buffer.str();
-    return html;
-}
-std::string read_request(SOCKET client_socket)
-{
-    std::string request;
-    char buffer[1024];
+#include <thread>
+#include <vector>
+#include <queue>
+#include <functional>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
 
-    while (true)
-    {
-        int bytes_received = recv(client_socket, buffer, sizeof(buffer), 0);
-        if (bytes_received > 0)
+//Thread Pool creation template
+
+class ThreadPool{
+private:
+    std::vector<std::thread> workers;
+    std::queue<std::function<void()>> tasks;
+    std::condition_variable condition;
+    std::mutex queueMutex;
+    bool stop = false;
+public:
+    ThreadPool(size_t numthreads){
+        for(size_t i=0;i<numthreads;++i){
+            workers.emplace_back([this]{
+                while(true){
+                    std::function<void()> task;
+                    {
+                        std::unique_lock<std::mutex> lock(queueMutex);
+
+                        condition.wait(lock , [this] { return stop || !tasks.empty();});
+
+                        if(stop && tasks.empty()) return;
+                        task = std::move(tasks.front());
+                        tasks.pop();
+                    }
+                    task();
+                }
+            });
+
+        }
+
+    }
+    template<class F>
+    void enqueue(F&& task){
         {
-            request.append(buffer, bytes_received);
-            if (request.find("\r\n\r\n") != std::string::npos)
-            {
-                break;
+        std::lock_guard<std::mutex> lock(queueMutex);
+        tasks.emplace(std::forward<F>(task));
+        }
+        condition.notify_one();
+    }
+    ~ThreadPool(){
+        {
+            std::lock_guard<std::mutex> lock(queueMutex);
+            stop = true;
+        }
+        condition.notify_all();
+        for(std::thread& worker : workers){
+            if(worker.joinable()){
+                worker.join();
+
             }
-        }
-        else if (bytes_received == 0)
-        {
-            break;
-        }
-        else
-        {
-            throw std::runtime_error("Failed to read request");
         }
     }
 
-    return request;
+};
+ 
+
+
+std::string load_html(const std::string& filepath) {
+    std::ifstream file(filepath, std::ios::binary);
+    if (!file.is_open()) {
+        std::cerr << "[Warning] " << filepath << " not found. Serving fallback HTML.\n";
+        return "<h1>404 - index.html not found</h1>";
+    }
+    std::ostringstream buffer;
+    buffer << file.rdbuf();
+    return buffer.str();
+}
+bool client_wants_close(const std::string& request) {
+    std::string lower = request;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return lower.find("connection: close") != std::string::npos;
 }
 
+bool read_request(SOCKET client_socket, std::string& buffer_store, std::string& out_request) {
+    char buffer[1024];
+
+    while (true) {
+        size_t header_end = buffer_store.find("\r\n\r\n");
+        if (header_end != std::string::npos) {
+            size_t request_len = header_end + 4;
+            out_request = buffer_store.substr(0, request_len);
+            buffer_store.erase(0, request_len);
+            return true;
+        }
+
+        int bytes_received = recv(client_socket, buffer, sizeof(buffer), 0);
+        if (bytes_received > 0) {
+            buffer_store.append(buffer, bytes_received);
+        } else {
+            return false;
+        }
+    }
+}
+
+void Handle_client(SOCKET client_socket, const std::string& cached_body){
+      DWORD timeout_ms = 5000;
+      setsockopt(client_socket, SOL_SOCKET, SO_RCVTIMEO,
+               reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));  
+    std::string recv_buffer;
+    std::string request;
+
+    while (read_request(client_socket, recv_buffer, request)) {
+        bool close_conn = client_wants_close(request);
+
+        // Build HTTP response directly in a pre-sized string (faster than ostringstream)
+        std::string header = "HTTP/1.1 200 OK\r\n"
+                             "Content-Type: text/html\r\n"
+                             "Content-Length: " + std::to_string(cached_body.size()) + "\r\n"
+                             "Connection: " + std::string(close_conn ? "close" : "keep-alive") + "\r\n\r\n";
+
+        std::string response_text;
+        response_text.reserve(header.size() + cached_body.size());
+        response_text.append(header);
+        response_text.append(cached_body);
+
+        size_t sent = 0;
+        bool send_failed = false;
+
+        while (sent < response_text.size()) {
+            int bytes_sent = send(client_socket,
+                                  response_text.c_str() + sent,
+                                  static_cast<int>(response_text.size() - sent),
+                                  0);
+            if (bytes_sent == SOCKET_ERROR || bytes_sent == 0) {
+                send_failed = true;
+                break;
+            }
+            sent += static_cast<size_t>(bytes_sent);
+        }
+
+        if (send_failed || close_conn) {
+            break;
+        }
+    }
+    closesocket(client_socket);
+}
 int main()
 {
     WSADATA wsa_data;
@@ -49,7 +158,7 @@ int main()
         std::cerr << "WSAStartup failed" << std::endl;
         return 1;
     }
-
+    const std::string cached_html = load_html("index.html");
     SOCKET listen_socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (listen_socket == INVALID_SOCKET)
     {
@@ -78,53 +187,23 @@ int main()
         WSACleanup();
         return 1;
     }
-
+    unsigned int threadcount = std::thread::hardware_concurrency();
+    ThreadPool pool(threadcount > 0 ? threadcount : 4);
     std::cout << "HTTP server listening on http://127.0.0.1:8080" << std::endl;
 
     while (true)
     {
+        
         SOCKET client_socket = accept(listen_socket, nullptr, nullptr);
-        if (client_socket == INVALID_SOCKET)
-        {
+        if (client_socket == INVALID_SOCKET) {
             std::cerr << "Accept failed: " << WSAGetLastError() << std::endl;
             continue;
         }
-
-        try
-        {
-            std::string request = read_request(client_socket);
-            std::cout << "Received request:\n" << request << std::endl;
-
-            std::string body = html();
-            std::ostringstream response;
-            response << "HTTP/1.1 200 OK\r\n"
-                     << "Content-Type: text/html\r\n"
-                     << "Content-Length: " << body.size() << "\r\n"
-                     << "Connection: close\r\n"
-                     << "\r\n"
-                     << body;
-
-            std::string response_text = response.str();
-            size_t sent = 0;
-            while (sent < response_text.size())
-            {
-                int bytes_sent = send(client_socket,
-                                      response_text.c_str() + sent,
-                                      static_cast<int>(response_text.size() - sent),
-                                      0);
-                if (bytes_sent == SOCKET_ERROR || bytes_sent == 0)
-                {
-                    break;
-                }
-                sent += static_cast<size_t>(bytes_sent);
-            }
-        }
-        catch (const std::exception& ex)
-        {
-            std::cerr << ex.what() << std::endl;
-        }
-
-        closesocket(client_socket);
+        
+        pool.enqueue([client_socket,cached_html] {
+            Handle_client(client_socket,cached_html);
+        });
+        
     }
 
     closesocket(listen_socket);

@@ -14,6 +14,11 @@ struct HttpRequest{
 
 };
 
-HttpRequest httpparserclient (const std::string& rawrequest);
+HttpRequest httpparserclient (
+    const std::string& rawrequest,
+    const std::string& requestmethod
+
+
+);
 
 #endif
