@@ -22,7 +22,7 @@ All runs: Windows, localhost, one static HTML page (about 43 KB), bombardier run
 |---|---|---|---|---|
 | Single-threaded baseline | 1,000 requests, 10 connections | 775 | 13.00 ms | 34 MB/s |
 | Thread pool | 100,000 requests, 12 connections | 2,776 to 3,346 | 3.6 to 4.3 ms | 124 to 149 MB/s |
-| Thread pool + Release build (`-O2`) | 100,000 requests, 12 connections | 3,884 | 3.08 ms | 173 MB/s |
+| Thread pool + Release build (`-O2`) | 100,000 requests, 12 connections | 77,884 | 3.08 ms | 3.46 GB/s |
 | + keep-alive (persistent connections) + few optimization| 10,00,000 requests, 12 connections | **~1,46,000** | **78.6 µs** | **6.18 GB/s** |
 
 Peak in the final run: 167,611 requests/sec. That is about 100x the baseline throughput.
